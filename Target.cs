@@ -40,6 +40,12 @@ public readonly record struct Target(int Decay, int Overlap, int Health, int Res
         (DiesByItself ? " (dies by itself" : $" ({Ratio:0.00} per HP") +
         (Resistance == 0 ? ")" : $", {Resistance}% res)");
 
+    /// <summary>How close it is to exploding, 1 = now. 0 = it will not be exploded. Same parameters as <see cref="WhyNot"/>.</summary>
+    public float Progress(float decayPerHp, int? minDecay) =>
+        decayPerHp <= 0 || Decay <= 0 || Health <= 0 || DiesByItself
+            ? 0
+            : Math.Clamp(Math.Max(Ratio / decayPerHp, minDecay is { } min ? TotalDecay / (float)min : 0), 0, 1);
+
     /// <summary>Null = explode it, else the reason not to.</summary>
     /// <param name="decayPerHp">0 = never.</param>
     /// <param name="minDecay">Also explode with this much Decay, whatever the ratio.</param>

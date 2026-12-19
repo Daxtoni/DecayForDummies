@@ -10,7 +10,7 @@ public class DecayForDummiesSettings : ISettings
 {
     public ToggleNode Enable { get; set; } = new(true);
 
-    [Menu("Use Dreamer's Wrath automatically", "Off: only show the Decay.")]
+    [Menu("Use Dreamer's Wrath automatically", "Off: only show the bar.")]
     public ToggleNode AutoTrigger { get; set; } = new(true);
 
     [Menu("Dreamer's Wrath key", "Leave empty to use the key from the game's own key bindings. The key in use is shown below.")]
@@ -27,6 +27,11 @@ public class TriggerSettings
 {
     private const string RatioHelp = "Explode when the monster has this much Decay for each HP it has left (life + energy shield). " +
                                      "0.5 = 100 Decay on a monster with 200 HP left. Chaos resistance counts: with 25% it takes 134 Decay. 0 = never.";
+
+    private const string BurnHelp = "How long the ignite may take to finish the monster. Higher = burning monsters explode earlier. A monster that burns to death " +
+                                    "in this time isn't exploded. The explosion lands about 0.4 s after the key press. " +
+                                    "Never counts longer than the ignite lasts. " +
+                                    "Learning: a burning monster that dies this soon after the explosion counts as killed.";
 
     [Menu("Normal: explode at Decay per HP", RatioHelp)]
     public RangeNode<float> NormalDecayPerHp { get; set; } = new(0.2f, 0f, 3f);
@@ -58,9 +63,21 @@ public class TriggerSettings
                           "monsters need less Decay. A monster that burns to death before that isn't exploded: its Decay goes off when it dies.")]
     public ToggleNode CountBurn { get; set; } = new(true);
 
-    [Menu("Ignite: seconds to look ahead", "The explosion lands about 0.4 s after the key press. Higher = burning monsters explode earlier, " +
-                                           "and the ignite has to finish them off.")]
-    public RangeNode<float> BurnSeconds { get; set; } = new(0.4f, 0f, 4f);
+    [Menu("Normal: ignite seconds to look ahead", BurnHelp)]
+    public RangeNode<float> NormalBurnSeconds { get; set; } = new(0.4f, 0f, 4f);
+
+    [Menu("Magic: ignite seconds to look ahead", BurnHelp)]
+    public RangeNode<float> MagicBurnSeconds { get; set; } = new(0.4f, 0f, 4f);
+
+    [Menu("Rare: ignite seconds to look ahead", BurnHelp)]
+    public RangeNode<float> RareBurnSeconds { get; set; } = new(3f, 0f, 4f);
+
+    [Menu("Unique: ignite seconds to look ahead", BurnHelp)]
+    public RangeNode<float> UniqueBurnSeconds { get; set; } = new(3f, 0f, 4f);
+
+    [Menu("Trigger early for Eclipse farm", "Fills up the glory for Eclipse faster. While Eclipse is on the skill bar, not active and short of glory: explode every " +
+                                            "monster with Decay at once, unless it is already Engulfed in Darkness. Rarities set to 0 stay off. Needs the game in English.")]
+    public ToggleNode EarlyForEclipse { get; set; } = new(false);
 
     [Menu("Also explode at a fixed Decay", "Explode when the Decay reaches the amount below, even if the Decay per HP isn't reached.")]
     public ToggleNode AtFixedDecay { get; set; } = new(false);
@@ -74,6 +91,14 @@ public class TriggerSettings
         MonsterRarity.Rare => RareDecayPerHp,
         MonsterRarity.Unique => UniqueDecayPerHp,
         _ => NormalDecayPerHp,
+    };
+
+    public float BurnSecondsFor(MonsterRarity rarity) => rarity switch
+    {
+        MonsterRarity.Magic => MagicBurnSeconds,
+        MonsterRarity.Rare => RareBurnSeconds,
+        MonsterRarity.Unique => UniqueBurnSeconds,
+        _ => NormalBurnSeconds,
     };
 }
 
@@ -113,15 +138,13 @@ public class LearnSettings
 
     [Menu("Monsters that should die (%)", "Higher = explodes later, but more surely kills.")]
     public RangeNode<int> KillGoal { get; set; } = new(90, 50, 99);
-
-    [Menu("Ignite: may finish it within (s)", "If the ignite of the explosion kills the monster in this time, that counts as a kill. 0 = only the explosion counts.")]
-    public RangeNode<float> IgniteSeconds { get; set; } = new(3f, 0f, 4f);
 }
 
 [Submenu(CollapsedByDefault = true)]
 public class DisplaySettings
 {
-    [Menu("Show Decay", "Decay, remaining HP and Decay per HP of the monster that would be exploded. Green = ready.")]
+    [Menu("Show the bar", "A bar under the monster that would be exploded. It fills up with its Decay per HP, from purple to green. Full = it explodes. " +
+                          "Rares and uniques always have one, dimmed while the mouse is too far away.")]
     public ToggleNode Show { get; set; } = new(true);
 
     [Menu("Log every use to a file", "One line per use of Dreamer's Wrath, automatic or manual: the situation, whether the automatic trigger would " +

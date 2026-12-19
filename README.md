@@ -3,7 +3,9 @@
 Uses **Dreamer's Wrath**, the active part of Herald of Chayula, as soon as the target has enough Decay. A plugin for ExileCore2.
 
 1. Put Dreamer's Wrath on the skill bar. The key is read from the game's key bindings, or set in the plugin settings.
-2. Play. The numbers on the target are its Decay, its remaining HP and its Decay per HP; green = ready.
+2. Play. The bar under the target fills up with its Decay per HP, from purple to green. When it is full, the target explodes.
+   Rares and uniques always have a bar, dimmed while they can't be exploded because the mouse or you are too far away. On other
+   monsters, no bar = no target.
 3. If monsters survive, raise the Decay per HP of their rarity. If they die too easily, lower it. Or turn on **Learn from the
    maps you play** and let the plugin do it.
 
@@ -26,12 +28,20 @@ finishes the monster.
 These count too, and each can be turned off:
 
 - **Overlapping explosions**: the explosion also sets off the Decay of the monsters it hits, and those explosions hit the
-  target again. So the Decay of all monsters within the explosion radius is added (`120+340` = own + overlap).
+  target again. So the Decay of all monsters within the explosion radius is added.
 - **Ignite** and other damage over time, also as chaos damage: HP is what the monster will have left when the explosion
-  lands, about 0.4 s after the key press (`1560-680` = now - burn). Monsters that burn to death before that are left alone.
+  lands, about 0.4 s after the key press. Monsters that burn to death before that are left alone. Every rarity has its own
+  **ignite seconds to look ahead** (default 0.4 for normal and magic, 3 for rare and unique): a higher value explodes burning
+  monsters earlier and gives the ignite more time to finish them. It never counts longer than the ignite lasts.
 - **Chaos resistance**: with 25% resistance, a monster needs 134 Decay instead of 100; with -20%, only 84.
 
-**Also explode at a fixed Decay** adds an amount that triggers even if the Decay per HP isn't reached.
+**Also explode at a fixed Decay** adds an amount that triggers even if the Decay per HP isn't reached. Good for huge bosses that
+no single explosion can kill.
+
+**Trigger early for Eclipse farm** (off by default) fills up the glory for Eclipse faster. While Eclipse is on the skill bar, not
+active and short of glory, every monster with Decay explodes at once, whatever its Decay per HP, unless it is already Engulfed in
+Darkness. As soon as Eclipse is ready, the normal values count again. Rarities set to 0 stay off, and the learning ignores these early
+explosions. It reads the "Skill can't be used" text of the skill bar, so the game has to be in English.
 
 ## Target and timing
 
@@ -42,15 +52,29 @@ These count too, and each can be turned off:
 
 ## Learning
 
-**Learn from the maps you play** (off by default) adjusts the Decay per HP of each rarity when you leave a map:
+**Learn from the maps you play** (off by default) adjusts the Decay per HP of each rarity. When you leave a map:
 
 - **Too low**: more than 10% of the monsters would survive. The value goes up to what they needed, by 25% at most.
-- **Maybe too high**: nearly all die. The value goes down by 10% at most, until some survive.
-- A monster that dies within 3 s of the explosion, or would burn to death in that time, counts as killed.
+- **Too high**: at least 5 monsters died to the ignite, and their damage shows that less would do. The value goes down to what
+  they needed, by half at most.
+- **Too late**: nearly all die, and more than half of them at once, although your character can ignite. Then the ignite had nothing
+  left to do, and an earlier explosion would have been enough. The value goes down by 25% at most.
+- **Maybe too high**: nearly all die, but it isn't known how much less would do. The value goes down by 10% at most.
+- A burning monster that dies soon after the explosion, or would burn to death, counts as killed. How soon is the rarity's **ignite
+  seconds to look ahead**.
+- If your build changes between ignite and no ignite (some items and passives turn it off), the explosions from before that no
+  longer count.
 - It uses the last 10 maps with at least 10 explosions each. A value needs 10 explosions close to it, and 5 new ones after
   each change.
 - Explosions that prove nothing are left out: far more or far less Decay than the value, monsters that can't be hurt for a
   moment, and bosses that stop taking damage at a fixed share of their life (a phase change).
+
+**After each explosion you trigger yourself**, the result is compared with what the value expects. If it is far off, the value is
+reset at once, and older explosions of that rarity no longer count:
+
+- One monster that needed less than half of the value (with two in a row, a bit more than half) is enough to go down.
+- To go up, two in a row have to survive and need at least 1.5 times the value. One can fail for other reasons, for example
+  because it didn't ignite.
 
 The same explosions always give the same values. The plugin settings show the reason for each value and the last changes. After
 a big change to your build, press **Forget what was learned**. The data is in `config/DecayForDummies/learning.json`.
@@ -63,6 +87,7 @@ a big change to your build, press **Forget what was learned**. The data is in `c
 | Field | Content |
 | --- | --- |
 | `autoWouldPress`, `autoWhyNot`, `autoReadyMs` | would the automatic trigger have pressed, why not, and when it would have later |
+| `forEclipse` | only triggered this early for the Eclipse farm |
 | `trigger` | the numbers that were compared |
 | `situation` | area, settings, player (gem level, buffs, damage stats) and monster (buffs, stats) |
 | `result` | when the explosion came, the monster just before and after it, damage per Decay (for a kill only a minimum), time of death |

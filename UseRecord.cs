@@ -121,6 +121,13 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     public DateTimeOffset Time { get; } = DateTimeOffset.Now;
     public string Rarity { get; init; }
     public int MaxLife { get; init; }
+
+    /// <summary>Some items and passives turn ignites off. Kept up to date until the explosion, because the skill can swap the weapon set.</summary>
+    public bool CanIgnite { get; set; }
+
+    /// <summary>Only used this early to farm glory for Eclipse, it was not meant to kill.</summary>
+    public bool ForEclipse { get; init; }
+
     public Follow Monster { get; } = reading is { } r ? new Follow(r) : null;
     public Dictionary<uint, (Follow Follow, object Start)> Neighbours { get; } = [];
 
@@ -200,7 +207,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     /// <summary>Null = nothing to learn from: no explosion, or not known what it did.</summary>
     public Lesson ToLesson()
     {
-        if (reading is not { } first || Monster is not { ExplodedMs: { } exploded, BeforeExplosion: { Health: > 0 } before } m)
+        if (ForEclipse || reading is not { } first || Monster is not { ExplodedMs: { } exploded, BeforeExplosion: { Health: > 0 } before } m)
             return null;
         // Killed by something else while the skill was still waiting for the attack before to end.
         if (_startedMs == null || _startedMs > exploded)
@@ -208,13 +215,16 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
         var killed = m.HealthAfterExplosion == 0 || m.VanishedInExplosion;
         if (!killed && m.AfterExplosion == null)
             return null;
+        // Pressed again before the explosion: it belongs to that use, and must not count twice.
+        if (NextUseMs < exploded)
+            return null;
         var diedAfter = NextUseMs < m.DiedMs ? null : m.DiedMs - exploded; // else the next explosion may have killed it
-        return new Lesson(Time, Rarity, auto, first, before, m.AfterExplosion, killed, diedAfter, MaxLife);
+        return new Lesson(Time, Rarity, auto, first, before, m.AfterExplosion, killed, diedAfter, MaxLife, CanIgnite);
     }
 
     public override string ToString()
     {
-        var text = auto ? "auto" : "manual";
+        var text = ForEclipse ? "auto for Eclipse" : auto ? "auto" : "manual";
         if (target is not { } t || Monster is not { } m)
             return $"{text}: no monster with Decay near the mouse";
 
@@ -237,6 +247,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
         autoWouldPress = target != null && whyNot == null,
         autoWhyNot = target == null ? "no monster with Decay near the mouse" : whyNot,
         autoReadyMs = ReadyMs,
+        forEclipse = ForEclipse,
         presses = Presses,
         usedMs = UsedMs,
         heldMs = HeldMs,

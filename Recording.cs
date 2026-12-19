@@ -45,10 +45,13 @@ public partial class DecayForDummies
             return;
         }
 
-        var use = new UseRecord(now, auto, reading is { } r ? ToTarget(r) : null, whyNot, reading)
+        var target = reading is { } r ? ToTarget(r, _monster.Rarity) : (Target?)null;
+        var use = new UseRecord(now, auto, target, whyNot, reading)
         {
+            ForEclipse = auto && target is { } t && NotEnough(_monster, t) != null,
             Rarity = _monster?.Rarity.ToString(),
             MaxLife = _monster?.GetComponent<Life>()?.MaxHP ?? 0,
+            CanIgnite = CanIgnite(),
         };
         foreach (var earlier in _uses)
             earlier.NextUseMs ??= earlier.Ms(now);
@@ -85,12 +88,15 @@ public partial class DecayForDummies
     {
         foreach (var use in _uses.ToList())
         {
+            if (!use.Exploded)
+                use.CanIgnite = CanIgnite();
+
             // A monster that is gone can't be read any more, an empty reading says so.
             if (use.WantsSample(now))
             {
                 var (monster, neighbours, _) = _entities[use];
                 var reading = monster != null && use.Monster is { Ended: false } ? ReadFollowed(monster) : (Reading?)null;
-                use.Add(now, reading, inUse, reading is { Valid: true } r && WhyNot(monster, ToTarget(r)) == null, Action());
+                use.Add(now, reading, inUse, reading is { Valid: true } r && WhyNot(monster, ToTarget(r, monster.Rarity)) == null, Action());
                 foreach (var x in neighbours.Where(x => !use.Neighbours[x.Id].Follow.Ended))
                     use.AddNeighbour(now, x.Id, ReadFollowed(x), inUse);
                 use.EndSample(now, inUse);
@@ -100,6 +106,8 @@ public partial class DecayForDummies
                 End(use, end);
         }
     }
+
+    private bool CanIgnite() => StatOf(GameController.Player, GameStat.VirtualNeverIgnite) == 0;
 
     private Reading ReadFollowed(Entity monster)
     {
@@ -140,7 +148,7 @@ public partial class DecayForDummies
             fixedDecay = trigger.AtFixedDecay ? trigger.FixedDecay.Value : (int?)null,
             countOverlaps = trigger.CountOverlaps.Value,
             countBurn = trigger.CountBurn.Value,
-            burnSeconds = trigger.BurnSeconds.Value,
+            burnSeconds = _monster != null ? trigger.BurnSecondsFor(_monster.Rarity) : (float?)null,
             ignoreResistance = trigger.IgnoreResistance.Value,
             maxHoldMs = Settings.Timing.HoldUntilStart ? Settings.Timing.MaxHold.Value : 0,
         };
@@ -149,6 +157,7 @@ public partial class DecayForDummies
             level = player.GetComponent<Player>()?.Level,
             gemLevel = skill?.Stats?.GetValueOrDefault(GameStat.ActiveSkillGemLevel),
             explosionRadius = Round(_radius),
+            canIgnite = use.CanIgnite,
             buffs = BuffsOf(player),
             stats = StatsOf(player, name => PlayerStatNames.Any(name.Contains)),
         };

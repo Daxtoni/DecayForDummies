@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using ExileCore2;
+using ExileCore2.Shared.Enums;
 using ExileCore2.Shared.Nodes;
 using Hexa.NET.ImGui;
 
@@ -37,7 +38,42 @@ public partial class DecayForDummies
         if (map == null)
             LearnedData.Maps.Add(map = new LearnMap { Hash = area.Hash, Name = area.Name, Level = area.RealLevel, Started = use.Time });
         map.Lessons.Add(lesson);
+        if (!lesson.Auto)
+            LearnFromManual(lesson.Rarity, map.Name);
     }
+
+    /// <summary>The user knows better: a manual explosion that went very differently than expected resets the value right away.</summary>
+    private void LearnFromManual(string rarity, string map)
+    {
+        if (!Learner.Rarities.Contains(rarity))
+            return;
+
+        var data = LearnedData;
+        var verdict = Learner.AfterManual(rarity, ValueFor(rarity).Value, LessonsOf(data.Maps, rarity), x => ToTarget(x, Enum.Parse<MonsterRarity>(rarity)).Ratio,
+            IgniteSecondsFor(rarity), out var forgetBefore);
+        _verdicts = [.. _verdicts.Where(x => x.Rarity != rarity), verdict];
+        if (!verdict.Changed || !Settings.Learning.ChangeValues)
+            return;
+
+        ValueFor(rarity).Value = verdict.Value;
+        data.Changes.Add(new LearnChange(DateTimeOffset.Now, map, rarity, verdict.Current, verdict.Value, verdict.Reason, forgetBefore));
+        _store.Save(data);
+    }
+
+    /// <summary>
+    /// Oldest first, without what came before the last reset of the value. After a change to a build with or without ignite, the
+    /// explosions from before it don't count either.
+    /// </summary>
+    private IEnumerable<Lesson> LessonsOf(IEnumerable<LearnMap> maps, string rarity)
+    {
+        var start = LearnedData.Changes.LastOrDefault(x => x.Rarity == rarity && x.ForgetBefore != null)?.ForgetBefore;
+        var canIgnite = LearnedData.Maps.SelectMany(x => x.Lessons).Where(x => x.CanIgnite != null).MaxBy(x => x.At)?.CanIgnite;
+        return maps.SelectMany(x => x.Lessons).Where(x => x.Rarity == rarity && (start == null || x.At >= start))
+            .Where(x => x.CanIgnite == null || x.CanIgnite == canIgnite).OrderBy(x => x.At);
+    }
+
+    private float IgniteSecondsFor(string rarity) =>
+        Settings.Trigger.CountBurn ? Settings.Trigger.BurnSecondsFor(Enum.Parse<MonsterRarity>(rarity)) : 0;
 
     /// <summary>Call after leaving a map.</summary>
     private void Learn()
@@ -69,9 +105,13 @@ public partial class DecayForDummies
     private List<Verdict> CheckAll()
     {
         var settings = Settings.Learning;
-        var lessons = Learner.Fights(LearnedData, settings.Maps, settings.MinExplosions).SelectMany(x => x.Lessons).ToList();
-        return Learner.Rarities.Select(x => Learner.Check(x, ValueFor(x).Value, lessons, r => ToTarget(r).Ratio, settings.KillGoal / 100f,
-            settings.IgniteSeconds, LearnedData.Changes.LastOrDefault(y => y.Rarity == x)?.At)).ToList();
+        var fights = Learner.Fights(LearnedData, settings.Maps, settings.MinExplosions);
+        return Learner.Rarities.Select(name =>
+        {
+            var rarity = Enum.Parse<MonsterRarity>(name);
+            return Learner.Check(name, ValueFor(name).Value, LessonsOf(fights, name), x => ToTarget(x, rarity).Ratio, settings.KillGoal / 100f,
+                IgniteSecondsFor(name), LearnedData.Changes.LastOrDefault(x => x.Rarity == name)?.At);
+        }).ToList();
     }
 
     private RangeNode<float> ValueFor(string rarity) => rarity switch
@@ -94,7 +134,7 @@ public partial class DecayForDummies
 
         var data = LearnedData;
         var fights = Learner.Fights(data, settings.Maps, settings.MinExplosions);
-        ImGui.TextUnformatted($"Learning from {fights.Count} maps with {fights.Sum(x => x.Lessons.Count)} explosions. The values are checked when you leave a map.");
+        ImGui.TextUnformatted($"Learning from {fights.Count} maps with {fights.Sum(x => x.Lessons.Count)} explosions. The values are checked when you leave a map, and after a manual explosion.");
         foreach (var x in _verdicts)
             ImGui.TextUnformatted($"{NameOf(x.Rarity)}: {(x.Changed ? $"{x.Current:0.000} -> {x.Value:0.000}" : $"{x.Current:0.000}")}, {x.Reason}");
 
@@ -114,6 +154,8 @@ public partial class DecayForDummies
         }
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("For a new build or much better gear. The values stay as they are now.");
+        if (data.Maps.LastOrDefault()?.Lessons.LastOrDefault()?.CanIgnite == false)
+            ImGui.TextWrapped("Your character can't ignite (an item or passive turns it off), so only the explosion itself counts.");
         if (_store.Error is { } error)
             ImGui.TextWrapped(error);
     }
