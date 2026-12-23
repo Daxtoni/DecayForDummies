@@ -116,8 +116,6 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     private int _nextSample;
     private int? _lastInUseMs;
 
-    private int? _startedMs;
-
     public DateTimeOffset Time { get; } = DateTimeOffset.Now;
     public string Rarity { get; init; }
     public int MaxLife { get; init; }
@@ -137,7 +135,11 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     /// <summary>Key presses until the game started the skill.</summary>
     public int Presses { get; set; } = 1;
 
+    /// <summary>The game put the skill in its queue.</summary>
     public int? UsedMs { get; private set; }
+
+    /// <summary>The skill really started.</summary>
+    public int? TriggeredMs { get; private set; }
 
     /// <summary>How long this plugin held the key.</summary>
     public int? HeldMs { get; set; }
@@ -145,7 +147,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     /// <summary>When the automatic trigger would have pressed, if that was not at the start.</summary>
     public int? ReadyMs { get; private set; } = whyNot == null && target != null ? 0 : null;
 
-    /// <summary>When the skill was used again. What happens later can be the effect of that use.</summary>
+    /// <summary>When the skill went off again. What happens later can be the effect of that use.</summary>
     public int? NextUseMs { get; set; }
 
     public int Ms(long now) => (int)(now - start);
@@ -154,20 +156,27 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
 
     /// <summary>Can a key press at this time still belong to this use?</summary>
     public bool IsOpen(long now, bool skillInUse) =>
-        !Exploded && (skillInUse || UsedMs == null && Ms(now) <= NotUsedMs);
+        TriggeredMs == null && (skillInUse || Ms(now) <= NotUsedMs);
+
+    public void Trigger(long now)
+    {
+        TriggeredMs ??= Ms(now);
+        UsedMs ??= TriggeredMs;
+    }
+
+    /// <summary>It went off, but the explosion has not landed yet.</summary>
+    public bool IsExploding(long now, int maxMs) => Monster is { Ended: false } && !Exploded && Ms(now) - TriggeredMs <= maxMs;
 
     public bool WantsSample(long now) => Ms(now) >= _nextSample;
 
     /// <param name="ready">Would the automatic trigger press now?</param>
     /// <param name="action">What the player is doing.</param>
-    public void Add(long now, Reading? monster, bool skillInUse, bool ready, string action)
+    public void Add(long now, Reading? monster, bool skillInUse, bool queued, bool ready, string action)
     {
         var ms = Ms(now);
         _nextSample = ms < FastMs ? 0 : ms + SlowSampleMs;
-        if (skillInUse)
+        if (queued)
             UsedMs ??= ms;
-        if (action == SkillName)
-            _startedMs ??= ms;
         if (ready && !Exploded)
             ReadyMs ??= ms;
         if (Monster != null && !Monster.Ended && monster is { } m)
@@ -189,7 +198,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     }
 
     // The use ends with the first explosion, the ones that follow still belong to it.
-    private bool InUse(long now, bool skillInUse) => skillInUse || Ms(now) - _lastInUseMs <= Follow.SettleMs;
+    private bool InUse(long now, bool skillInUse) => TriggeredMs != null && (skillInUse || Ms(now) - _lastInUseMs <= Follow.SettleMs);
 
     /// <summary>Null = keep following.</summary>
     public string EndReason(long now)
@@ -209,13 +218,10 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
     {
         if (ForEclipse || reading is not { } first || Monster is not { ExplodedMs: { } exploded, BeforeExplosion: { Health: > 0 } before } m)
             return null;
-        // Killed by something else while the skill was still waiting for the attack before to end.
-        if (_startedMs == null || _startedMs > exploded)
-            return null;
         var killed = m.HealthAfterExplosion == 0 || m.VanishedInExplosion;
         if (!killed && m.AfterExplosion == null)
             return null;
-        // Pressed again before the explosion: it belongs to that use, and must not count twice.
+        // Went off again before the explosion: it belongs to that use, and must not count twice.
         if (NextUseMs < exploded)
             return null;
         var diedAfter = NextUseMs < m.DiedMs ? null : m.DiedMs - exploded; // else the next explosion may have killed it
@@ -241,7 +247,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
 
     public string ToJson(string end) => JsonSerializer.Serialize(new
     {
-        v = 2,
+        v = 3,
         time = Time,
         source = auto ? "auto" : "manual",
         autoWouldPress = target != null && whyNot == null,
@@ -250,6 +256,7 @@ public class UseRecord(long start, bool auto, Target? target, string whyNot, Rea
         forEclipse = ForEclipse,
         presses = Presses,
         usedMs = UsedMs,
+        triggeredMs = TriggeredMs,
         heldMs = HeldMs,
         nextUseMs = NextUseMs,
         trigger = target,

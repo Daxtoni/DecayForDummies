@@ -109,13 +109,10 @@ public class TimingSettings
     public RangeNode<int> KeyHold { get; set; } = new(40, 10, 200);
 
     [Menu("Hold the key until the skill starts", "A short key press often gets lost while you attack or dodge. On: the key stays down until " +
-                                                 "Dreamer's Wrath really starts. Off: only a short key press.")]
+                                                 "Dreamer's Wrath really starts. If another skill gets in first, it is pressed again at once. Off: only a short key press.")]
     public ToggleNode HoldUntilStart { get; set; } = new(true);
 
-    [Menu("Hold at most (ms)", "Let go after this time, even if the skill did not start.")]
-    public RangeNode<int> MaxHold { get; set; } = new(500, 100, 1000);
-
-    [Menu("Delay between uses (ms)", "Wait this long after the skill is done before it is triggered again. " +
+    [Menu("Delay between uses (ms)", "Wait this long after Dreamer's Wrath went off before it is triggered again. A key press that did nothing doesn't count. " +
                                      "Overlapping explosions can still hit about 240 ms after the first one.")]
     public RangeNode<int> Delay { get; set; } = new(200, 0, 3000);
 }

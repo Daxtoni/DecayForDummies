@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 using System.Numerics;
@@ -35,8 +36,20 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
 
     private const int BarPieces = 12;
 
-    // The game needs up to ~110 ms to start the skill. Pressing again before that would only queue a second use.
-    private const int MinPressPause = 150;
+    // Measured: the game queues the skill 35-110 ms after the key press, and starts it when the animation before allows it.
+    private const int QueueMs = 150;
+
+    // Another skill can push it out of the queue. The key has to be up for a moment before it is pressed again.
+    private const int RepressMs = 20;
+    private const int MaxHoldMs = 2000;
+
+    // Whirling Blades can only be interrupted at its very start, after that the skill has to wait for its end. Pressed in the last
+    // ~120 ms, the next skill of the user is often faster.
+    private const float InterruptibleProgress = 0.03f;
+    private const int PressBeforeEndMs = 220;
+
+    // Measured: half of the explosions come within 300 ms after the start of the skill, 3 of 4 within 470 ms.
+    private const int ExplosionMs = 500;
 
     // The position in the skill bar and the number in the key bindings are one apart.
     private const int SlotToShortcut = 1;
@@ -63,7 +76,11 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
 
     private HotkeyNodeValue _heldKey;
     private long _pressedAt;
+    private long _queueBy; // if the game didn't queue it by then, the key press got lost
+    private bool _wasQueued; // since the key press
     private long _nextPress;
+    private int? _totalUses;
+    private bool _ready; // in the last scan: would the automatic trigger press?
 
     public override bool Initialise()
     {
@@ -93,14 +110,21 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
 
     public override void Tick()
     {
-        var now = Environment.TickCount64;
-        // First: a key that was pressed has to come up again, whatever happened to the game since.
+        var now = Now;
+        // Every frame, and first: a key that was pressed has to come up again, whatever happened to the game since.
+        if (HasTriggered())
+            OnTriggered(now);
         if (_heldKey != null && HeldLongEnough(now))
+        {
             ReleaseKey();
+            if (Settings.Timing.HoldUntilStart) // it did not start: try again
+                _nextPress = now + RepressMs;
+        }
 
         // Every frame: a short key press would be over before the next scan.
         var pressed = PressedByUser();
-        if (now < _nextScan && !pressed)
+        var waiting = _ready && _heldKey == null && now >= _nextPress; // for the right moment, so don't miss it
+        if (now < _nextScan && !pressed && !waiting)
             return;
         _nextScan = now + ScanMs;
 
@@ -108,16 +132,16 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         _monster = null;
         _progress = 0;
         _canHit = false;
+        _ready = false;
         var canAct = CanAct();
         if (canAct)
             RefreshSkill(now);
         _farmGlory = canAct && Settings.Trigger.EarlyForEclipse && EclipseNeedsGlory();
 
         var inUse = GameController.InGame && _skills.Any(x => x.IsUsing);
-        if (inUse) // the delay starts when the skill is done
-            _nextPress = Math.Max(_nextPress, now + Settings.Timing.Delay.Value);
+        var queued = inUse && Action() != SkillName;
         // Also with a panel open: the monsters go on dying.
-        FollowUses(inUse, now);
+        FollowUses(inUse, queued, now);
         if (!canAct || _skills.Count == 0)
         {
             _bigBars = [];
@@ -133,6 +157,7 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         {
             target = ToTarget(r, _monster.Rarity);
             whyNot = WhyNot(_monster, target);
+            _ready = whyNot == null && Settings.AutoTrigger;
             _canHit = CantHit(_monster) == null;
             _progress = ProgressOf(_monster, target);
         }
@@ -149,10 +174,10 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         if (pressed)
         {
             RecordPress(false, reading, whyNot, inUse, now);
-            _nextPress = Math.Max(_nextPress, now + PressPause);
+            _nextPress = Math.Max(_nextPress, now + QueueMs);
         }
 
-        if (whyNot == null && Settings.AutoTrigger && !inUse && _heldKey == null && now >= _nextPress && PressKey(now))
+        if (_ready && !queued && _heldKey == null && now >= _nextPress && !ShouldWait() && PressKey(now))
             RecordPress(true, reading, null, inUse, now);
         else if (inUse && !_wasInUse && !_uses.Any(x => x.IsOpen(now, true)))
             RecordPress(false, reading, whyNot, true, now); // used without a key press that we saw
@@ -161,7 +186,13 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
 
     /// <summary>Null = the automatic trigger would press, else the reason why not.</summary>
     private string WhyNot(Entity monster, Target target) =>
-        NotWorthIt(monster, target) ?? (!_skills.Any(x => x.CanBeUsed) ? "skill can't be used" : CantHit(monster));
+        NotWorthIt(monster, target) ?? (!_skills.Any(x => x.CanBeUsed) ? "skill can't be used" : CantHit(monster)) ??
+        (IsExploding(monster) ? "already about to explode" : null);
+
+    /// <summary>The skill just went off on it or right next to it, but its Decay is still there until the explosion lands.</summary>
+    private bool IsExploding(Entity monster) =>
+        _uses.Any(x => x.IsExploding(Now, ExplosionMs) && _entities[x].Monster is { IsValid: true } target &&
+                       Vector2.Distance(target.GridPos, monster.GridPos) <= _radius);
 
     private string NotWorthIt(Entity monster, Target target) => GivesGlory(monster, target) ? null : NotEnough(monster, target);
 
@@ -271,7 +302,10 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
             : null;
 
         // One entry per weapon set.
-        _skills = GameController.Player.GetComponent<Actor>()?.ActorSkills?.Where(x => x.InternalName == SkillName).ToList() ?? [];
+        var skills = GameController.Player.GetComponent<Actor>()?.ActorSkills?.Where(x => x.InternalName == SkillName).ToList() ?? [];
+        if (skills.Count != _skills.Count)
+            _totalUses = null;
+        _skills = skills;
         if (_skills.FirstOrDefault(x => x.CanBeUsed) is not { } skill)
             return;
 
@@ -401,16 +435,44 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         return new HotkeyNodeValue((Keys)(int)shortcut.MainKey | modifier);
     }
 
-    private int PressPause => Math.Max(MinPressPause, Math.Max(Settings.Timing.Delay.Value, Settings.Timing.KeyHold.Value));
+    /// <summary>In ms. Environment.TickCount64 only moves in steps of ~16 ms.</summary>
+    private static long Now => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
+
+    /// <summary>The game counts a use in the frame in which the skill starts, not when it is queued.</summary>
+    private bool HasTriggered()
+    {
+        if (!GameController.InGame || _skills.Count == 0)
+            return false;
+        var before = _totalUses;
+        _totalUses = _skills.Sum(x => x.TotalUses);
+        return _totalUses > before;
+    }
+
+    private void OnTriggered(long now)
+    {
+        _nextPress = now + Settings.Timing.Delay.Value;
+        MarkTriggered(now);
+        if (_heldKey != null && Settings.Timing.HoldUntilStart)
+            ReleaseKey();
+    }
+
+    /// <summary>
+    /// True while the skill could not start anyway. The key press would only pick a target that may be dead by then.
+    /// </summary>
+    private bool ShouldWait() =>
+        GameController.Player.GetComponent<Actor>() is { Animation: AnimationE.WhirlingBlades, AnimationController: { } animation } &&
+        animation.RawAnimationProgress > InterruptibleProgress && animation.AnimationCompletesIn.TotalMilliseconds > PressBeforeEndMs;
 
     private bool PressKey(long now)
     {
-        _nextPress = now + PressPause;
+        _nextPress = now + QueueMs;
         if (SkillKey() is not { } key)
             return false;
 
         _heldKey = key;
         _pressedAt = now;
+        _queueBy = now + QueueMs;
+        _wasQueued = false;
         switch (key.Key)
         {
             case Keys.LButton: Input.LeftDown(); break;
@@ -426,8 +488,21 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         var held = now - _pressedAt;
         if (held < timing.KeyHold.Value)
             return false;
-        // ActorSkill.IsUsing is no use here: it is already set while the attack before is still going on.
-        return !timing.HoldUntilStart || held >= timing.MaxHold.Value || !GameController.InGame || Action() == SkillName;
+        if (!timing.HoldUntilStart || held >= MaxHoldMs || !GameController.InGame)
+            return true;
+
+        // It starts in OnTriggered. Until then, only hold on while the game has it in the queue.
+        if (Action() == SkillName) // the use before is still going on, and hides the queue
+        {
+            _queueBy = now + QueueMs;
+            return false;
+        }
+        if (_skills.Any(x => x.IsUsing))
+        {
+            _wasQueued = true;
+            return false;
+        }
+        return _wasQueued || now >= _queueBy;
     }
 
     private void ReleaseKey()
@@ -436,10 +511,8 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
             return;
 
         _heldKey = null;
-        var now = Environment.TickCount64;
-        _nextPress = Math.Max(_nextPress, now + PressPause);
         if (_uses.LastOrDefault() is { } use)
-            use.HeldMs = (int)(now - _pressedAt);
+            use.HeldMs = (int)(Now - _pressedAt);
         switch (key.Key)
         {
             case Keys.LButton: Input.LeftUp(); break;
@@ -458,6 +531,8 @@ public partial class DecayForDummies : BaseSettingsPlugin<DecayForDummiesSetting
         _progress = 0;
         _bigBars = [];
         _skills = [];
+        _totalUses = null;
+        _ready = false;
         _eclipseSlot = null;
         _farmGlory = false;
         _nextSkillRefresh = 0;

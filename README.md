@@ -47,8 +47,14 @@ explosions. It reads the "Skill can't be used" text of the skill bar, so the gam
 
 - The target is the monster under the mouse. If it has no Decay, or there is none, it is the nearest one with Decay, up to
   2.5 metres from the mouse.
-- The key stays down until the skill starts, 500 ms at most. It comes up earlier if the target dies or a panel opens.
-- After each use, the plugin waits 200 ms before the next one.
+- The skill can't start in the middle of most other skills. The game puts it in a queue and starts it when the one before lets it. So
+  the key stays down until Dreamer's Wrath really starts. If another skill pushes it out of the queue, it is pressed again at once.
+- Whirling Blades only lets it in at the very start and at the end. In between, the plugin waits and keeps checking the target, and
+  presses 220 ms before the end.
+- The key comes up earlier if the target dies or a panel opens.
+- The 200 ms until the next use start when Dreamer's Wrath goes off, not with the key press.
+- The explosion lands about 300 ms after the skill starts. Until then (500 ms at most), the same monster and the ones right next to it
+  are not targeted again.
 
 ## Learning
 
@@ -94,5 +100,7 @@ a big change to your build, press **Forget what was learned**. The data is in `c
 | `healthAfterMs` | HP left after 250 ms to 5 s |
 | `samples` | the whole course, with the burn and your own action |
 | `neighbours` | the same result for up to 20 monsters nearby |
+| `usedMs`, `triggeredMs` | when the game queued the skill, and when it really started |
+| `presses` | key presses until it started |
 | `heldMs` | how long the plugin held the key |
-| `nextUseMs` | the next use; what happens after it can be the effect of that one |
+| `nextUseMs` | when the skill went off again; what happens after it can be the effect of that one |

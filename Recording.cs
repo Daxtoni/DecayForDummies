@@ -39,7 +39,8 @@ public partial class DecayForDummies
 
     private void RecordPress(bool auto, Reading? reading, string whyNot, bool inUse, long now)
     {
-        if (_uses.LastOrDefault(x => x.IsOpen(now, inUse)) is { } open)
+        // The target can change while the trigger tries again.
+        if (_uses.LastOrDefault(x => x.IsOpen(now, inUse)) is { } open && (!auto || _entities[open].Monster?.Id == _monster?.Id))
         {
             open.Presses++;
             return;
@@ -53,9 +54,6 @@ public partial class DecayForDummies
             MaxLife = _monster?.GetComponent<Life>()?.MaxHP ?? 0,
             CanIgnite = CanIgnite(),
         };
-        foreach (var earlier in _uses)
-            earlier.NextUseMs ??= earlier.Ms(now);
-
         var neighbours = new List<Entity>();
         if (Settings.Display.LogExplosions)
         {
@@ -80,11 +78,22 @@ public partial class DecayForDummies
         _shown.Insert(0, use);
         if (_shown.Count > MaxShown)
             _shown.RemoveAt(MaxShown);
-        use.Add(now, reading, inUse, whyNot == null, Action());
+        var action = Action();
+        use.Add(now, reading, inUse, inUse && action != SkillName, whyNot == null, action);
         use.EndSample(now, inUse);
     }
 
-    private void FollowUses(bool inUse, long now)
+    /// <summary>The skill started. That belongs to the last key press that is still waiting for it.</summary>
+    private void MarkTriggered(long now)
+    {
+        var use = _uses.LastOrDefault(x => x.TriggeredMs == null);
+        use?.Trigger(now);
+        foreach (var earlier in _uses.Where(x => x != use && x.TriggeredMs != null))
+            earlier.NextUseMs ??= earlier.Ms(now);
+    }
+
+    /// <param name="queued">The skill waits for the action before it to end.</param>
+    private void FollowUses(bool inUse, bool queued, long now)
     {
         foreach (var use in _uses.ToList())
         {
@@ -96,7 +105,7 @@ public partial class DecayForDummies
             {
                 var (monster, neighbours, _) = _entities[use];
                 var reading = monster != null && use.Monster is { Ended: false } ? ReadFollowed(monster) : (Reading?)null;
-                use.Add(now, reading, inUse, reading is { Valid: true } r && WhyNot(monster, ToTarget(r, monster.Rarity)) == null, Action());
+                use.Add(now, reading, inUse, queued, reading is { Valid: true } r && WhyNot(monster, ToTarget(r, monster.Rarity)) == null, Action());
                 foreach (var x in neighbours.Where(x => !use.Neighbours[x.Id].Follow.Ended))
                     use.AddNeighbour(now, x.Id, ReadFollowed(x), inUse);
                 use.EndSample(now, inUse);
@@ -150,7 +159,7 @@ public partial class DecayForDummies
             countBurn = trigger.CountBurn.Value,
             burnSeconds = _monster != null ? trigger.BurnSecondsFor(_monster.Rarity) : (float?)null,
             ignoreResistance = trigger.IgnoreResistance.Value,
-            maxHoldMs = Settings.Timing.HoldUntilStart ? Settings.Timing.MaxHold.Value : 0,
+            holdUntilStart = Settings.Timing.HoldUntilStart.Value,
         };
         use.Situation["player"] = new
         {
